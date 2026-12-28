@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 3
     env:
       # Link web app Apps Script (Deploy → Web app). Không phải bí mật: script tự kiểm tra commit với GitHub.
-      REVIEW_WEBAPP_URL: ""
+      REVIEW_WEBAPP_URL: "https://script.google.com/macros/s/AKfycbz0SpNlK840BzhB01XETS7XWdUFp3LX0VrcLnJZS1spSWhal_f8IJoUrkvU4Rx3dTvC/exec"
     steps:
       - name: Gửi commit cho agent review
         env:
