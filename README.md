@@ -6,19 +6,19 @@ agent phân tích diff, tìm cả các chức năng bị ảnh hưởng, rồi v
 
 ## Cách hoạt động
 
-1. Repo được theo dõi có file `.github/workflows/review-on-merge.yml` (mẫu ở `examples/`), gọi workflow
-   dùng chung `.github/workflows/notify-review.yml` của repo này.
-2. Workflow gửi `{repo, pr, after, ref}` (PR) hoặc `{repo, before, after, ref}` (push) tới web app Apps Script (`src/Code.gs`).
-3. Apps Script xếp hàng rồi chạy nền: hỏi GitHub xem PR/commit có thật và còn mới nhất không, lấy diff của PR.
-   Claude đọc diff, tự tìm (`search_code`) và đọc (`read_file`) những chỗ đang dùng hàm/component/API bị sửa
-   để xác định chức năng bị ảnh hưởng, rồi review và viết testcase.
-4. Kết quả ghi vào Sheet: tab **Tổng hợp** (mỗi lần review một dòng) và một tab chi tiết
-   (tóm tắt, rủi ro, vấn đề khi review, chức năng bị ảnh hưởng, bảng testcase có cột Phạm vi —
-   "Thay đổi trực tiếp" / "Chức năng bị ảnh hưởng" —, Kết quả thực tế / Trạng thái).
+Apps Script **không gọi GitHub và không giữ token GitHub**. Việc đọc PR và source do Claude Managed Agent
+**"Review PR → Testcase"** (Claude Console) làm, qua GitHub MCP `https://api.githubcopilot.com/mcp` với thông tin
+đăng nhập trong vault **"PM assistant vault"**. Agent chỉ được bật các tool đọc của GitHub MCP; mọi tool ghi đều tắt.
 
-Mỗi commit đầu (head) của PR chỉ được review một lần; commit vào nhánh chính đến từ PR đã review thì bỏ qua.
- Không cần mã bí mật trong GitHub; khoá Claude và token GitHub
-chỉ nằm trong Script Properties.
+1. Yêu cầu review đến từ GitHub Action (`.github/workflows/notify-review.yml`, khi PR mở / có commit mới /
+   push thẳng vào nhánh chính) hoặc từ trang web của app (dán link PR, gồm cả repo `ebisol/boleto-*`).
+2. `processQueue` tạo một phiên cho agent. Agent đọc diff, tự đọc thêm file để tìm chức năng bị ảnh hưởng,
+   rồi gọi custom tool `save_review`.
+3. Lượt `processQueue` sau (mỗi ~45 giây khi có việc) đọc sự kiện của phiên, lấy kết quả và ghi vào Sheet:
+   tab **Tổng hợp** và một tab chi tiết (vấn đề, chức năng bị ảnh hưởng, testcase có cột Phạm vi).
+
+Cài đặt agent: chạy `setupAgent()` một lần trong trình soạn thảo (tạo môi trường + agent, lưu `AGENT_ID`,
+`ENVIRONMENT_ID`, `VAULT_ID` vào Script Properties). Sửa prompt/tool rồi chạy lại để cập nhật agent.
 
 ## Cài đặt (một lần)
 
