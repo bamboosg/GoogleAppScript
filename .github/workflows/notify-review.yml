@@ -1,7 +1,9 @@
 name: Notify review agent
 
-# Workflow dùng chung. Repo nào muốn được review khi merge vào nhánh chính thì thêm file
-# examples/review-on-merge.yml vào .github/workflows/ của repo đó.
+# Workflow dùng chung. Repo nào muốn được review thì thêm file examples/review-on-merge.yml
+# vào .github/workflows/ của repo đó.
+#   - pull_request (mở / có commit mới / mở lại) vào nhánh chính: review diff của PR + chức năng bị ảnh hưởng
+#   - push thẳng vào nhánh chính: review đợt push (commit đến từ PR đã review thì agent tự bỏ qua)
 on:
   workflow_call:
 
@@ -10,17 +12,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     env:
-      # Link web app Apps Script (Deploy → Web app). Không phải bí mật: script tự kiểm tra commit với GitHub.
+      # Link web app Apps Script (Deploy → Web app). Không phải bí mật: script tự kiểm tra PR/commit với GitHub.
       REVIEW_WEBAPP_URL: "https://script.google.com/macros/s/AKfycbz0SpNlK840BzhB01XETS7XWdUFp3LX0VrcLnJZS1spSWhal_f8IJoUrkvU4Rx3dTvC/exec"
     steps:
-      - name: Gửi commit cho agent review
+      - name: Gửi PR / commit cho agent review
         env:
           REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
           BEFORE: ${{ github.event.before }}
-          AFTER: ${{ github.event.after || github.sha }}
-          REF: ${{ github.ref }}
+          AFTER: ${{ github.event.pull_request.head.sha || github.event.after || github.sha }}
+          REF: ${{ github.event.pull_request.head.ref || github.ref }}
         run: |
           if [ -z "$REVIEW_WEBAPP_URL" ]; then echo "::warning::Chưa cấu hình REVIEW_WEBAPP_URL"; exit 0; fi
-          BODY=$(jq -n --arg repo "$REPO" --arg before "$BEFORE" --arg after "$AFTER" --arg ref "$REF" '{repo:$repo,before:$before,after:$after,ref:$ref}')
+          BODY=$(jq -n --arg repo "$REPO" --arg pr "$PR" --arg before "$BEFORE" --arg after "$AFTER" --arg ref "$REF" \
+            '{repo:$repo,pr:$pr,before:$before,after:$after,ref:$ref}')
           curl -sS -L --max-time 60 -H 'Content-Type: application/json' -d "$BODY" "$REVIEW_WEBAPP_URL"
           echo

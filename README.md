@@ -1,19 +1,23 @@
 # Agent review code và tạo testcase
 
-Khi có merge (push) vào nhánh chính (`main`/`master`) của một repo `bamboosg`, agent review thay đổi
-bằng Claude và viết bộ testcase vào Google Sheet **"Testcase review code"** trên Google Drive.
+Khi có Pull Request vào nhánh chính (`main`/`master`) của một repo `bamboosg` (mở mới, thêm commit, mở lại),
+agent phân tích diff, tìm cả các chức năng bị ảnh hưởng, rồi viết bộ testcase vào Google Sheet
+**"Testcase review code"** trên Google Drive. Push thẳng vào nhánh chính (không qua PR) cũng được review.
 
 ## Cách hoạt động
 
 1. Repo được theo dõi có file `.github/workflows/review-on-merge.yml` (mẫu ở `examples/`), gọi workflow
    dùng chung `.github/workflows/notify-review.yml` của repo này.
-2. Workflow gửi `{repo, before, after, ref}` tới web app Apps Script (`src/Code.gs`).
-3. Apps Script xếp hàng rồi chạy nền: hỏi GitHub xem commit có thật và đã nằm trên nhánh chính chưa,
-   lấy diff (cả đợt push hoặc commit cuối, kèm thông tin PR nếu có), gửi Claude review và viết testcase.
-4. Kết quả ghi vào Sheet: tab **Tổng hợp** (mỗi lần merge một dòng) và một tab chi tiết cho mỗi lần merge
-   (tóm tắt, rủi ro, vấn đề khi review, bảng testcase có cột Kết quả thực tế / Trạng thái).
+2. Workflow gửi `{repo, pr, after, ref}` (PR) hoặc `{repo, before, after, ref}` (push) tới web app Apps Script (`src/Code.gs`).
+3. Apps Script xếp hàng rồi chạy nền: hỏi GitHub xem PR/commit có thật và còn mới nhất không, lấy diff của PR.
+   Claude đọc diff, tự tìm (`search_code`) và đọc (`read_file`) những chỗ đang dùng hàm/component/API bị sửa
+   để xác định chức năng bị ảnh hưởng, rồi review và viết testcase.
+4. Kết quả ghi vào Sheet: tab **Tổng hợp** (mỗi lần review một dòng) và một tab chi tiết
+   (tóm tắt, rủi ro, vấn đề khi review, chức năng bị ảnh hưởng, bảng testcase có cột Phạm vi —
+   "Thay đổi trực tiếp" / "Chức năng bị ảnh hưởng" —, Kết quả thực tế / Trạng thái).
 
-Mỗi commit chỉ được review một lần. Không cần mã bí mật trong GitHub; khoá Claude và token GitHub
+Mỗi commit đầu (head) của PR chỉ được review một lần; commit vào nhánh chính đến từ PR đã review thì bỏ qua.
+ Không cần mã bí mật trong GitHub; khoá Claude và token GitHub
 chỉ nằm trong Script Properties.
 
 ## Cài đặt (một lần)
