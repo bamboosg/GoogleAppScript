@@ -232,29 +232,36 @@ function askClaude_(job, branch, change) {
     },
   };
 
-  const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
-    method: 'post',
-    contentType: 'application/json',
-    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-    muteHttpExceptions: true,
-    payload: JSON.stringify({
-      model: cfg_('CLAUDE_MODEL', 'claude-sonnet-5-5'),
-      max_tokens: 16000,
-      system:
-        'Bạn là kỹ sư review code và QA. Viết bằng tiếng Việt. Review đúng phần thay đổi được đưa, ' +
-        'chỉ nêu vấn đề có căn cứ trong diff (ghi rõ file). Viết testcase cụ thể, làm theo được, ' +
-        'bao phủ luồng chính, trường hợp biên, xử lý lỗi và hồi quy. Gọi tool save_review đúng một lần.',
-      tools: [tool],
-      tool_choice: { type: 'tool', name: 'save_review' },
-      messages: [{ role: 'user', content: prompt }],
-    }),
-  });
-  const code = res.getResponseCode();
-  const data = JSON.parse(res.getContentText() || '{}');
-  if (code !== 200) throw new Error('Claude API ' + code + ': ' + ((data.error && data.error.message) || res.getContentText().slice(0, 300)));
-  const use = (data.content || []).find((b) => b.type === 'tool_use');
-  if (!use) throw new Error('Claude không trả kết quả review');
-  return use.input;
+  // Model mới không cho ép tool_choice "tool"/"any", nên để "auto" và nhắc lại nếu chưa gọi tool.
+  const system =
+    'Bạn là kỹ sư review code và QA. Viết bằng tiếng Việt. Review đúng phần thay đổi được đưa, ' +
+    'chỉ nêu vấn đề có căn cứ trong diff (ghi rõ file). Viết testcase cụ thể, làm theo được, ' +
+    'bao phủ luồng chính, trường hợp biên, xử lý lỗi và hồi quy. Trả kết quả bằng cách gọi tool save_review đúng một lần, không viết gì khác.';
+  const messages = [{ role: 'user', content: prompt }];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+      method: 'post',
+      contentType: 'application/json',
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+      muteHttpExceptions: true,
+      payload: JSON.stringify({
+        model: cfg_('CLAUDE_MODEL', 'claude-sonnet-5-5'),
+        max_tokens: 16000,
+        system: system,
+        tools: [tool],
+        tool_choice: { type: 'auto' },
+        messages: messages,
+      }),
+    });
+    const code = res.getResponseCode();
+    const data = JSON.parse(res.getContentText() || '{}');
+    if (code !== 200) throw new Error('Claude API ' + code + ': ' + ((data.error && data.error.message) || res.getContentText().slice(0, 300)));
+    const use = (data.content || []).find((b) => b.type === 'tool_use' && b.name === 'save_review');
+    if (use) return use.input;
+    messages.push({ role: 'assistant', content: data.content || [] });
+    messages.push({ role: 'user', content: 'Hãy gọi tool save_review với kết quả review và testcase.' });
+  }
+  throw new Error('Claude không trả kết quả review');
 }
 
 // ---------- GitHub ----------
