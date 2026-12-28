@@ -15,9 +15,13 @@
  *
  * Script Properties cần đặt (Project Settings → Script Properties):
  *   ANTHROPIC_API_KEY  khoá Claude API
- *   GITHUB_TOKEN       token GitHub chỉ đọc (Contents + Pull requests: Read)
+ *   GITHUB_TOKEN       token GitHub chỉ đọc (Contents + Pull requests: Read) cho repo bamboosg
+ *   GITHUB_TOKEN_EBISOL token GitHub chỉ đọc cho repo ebisol/boleto-* (token fine-grained chỉ dùng được cho một chủ sở hữu)
  * Tuỳ chọn:
- *   ALLOWED_OWNER      mặc định "bamboosg"
+ *   ALLOWED_REPOS      mặc định "bamboosg/*,ebisol/boleto-*" (danh sách mẫu, cách nhau bằng dấu phẩy)
+ *   GITHUB_TOKEN_<OWNER> token riêng cho chủ sở hữu khác (OWNER viết hoa, "-" thành "_")
+ *
+ * Agent chỉ ĐỌC từ GitHub (chỉ gọi GET): không comment, không sửa code, không đổi trạng thái PR.
  *   CLAUDE_MODEL       mặc định "claude-sonnet-5-5"
  *   DRIVE_FOLDER_ID    thư mục chứa Sheet; bỏ trống thì tạo thư mục "Testcase review code"
  */
@@ -45,8 +49,7 @@ function doPost(e) {
   }
   const repo = String(body.repo || '');
   const after = String(body.after || body.sha || '');
-  const owner = cfg_('ALLOWED_OWNER', 'bamboosg').toLowerCase();
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || repo.split('/')[0].toLowerCase() !== owner) {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !repoAllowed_(repo)) {
     return json_({ ok: false, error: 'Repo không được phép' });
   }
   if (!/^[0-9a-f]{40}$/i.test(after)) return json_({ ok: false, error: 'Thiếu SHA' });
@@ -86,8 +89,7 @@ function submitPr(input, again) {
   const m = String(input || '').trim().match(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/i) || String(input || '').trim().match(/^([\w.-]+\/[\w.-]+)#(\d+)$/);
   if (!m) return { ok: false, message: 'Hãy dán link PR dạng https://github.com/bamboosg/<repo>/pull/<số>' };
   const repo = m[1];
-  const owner = cfg_('ALLOWED_OWNER', 'bamboosg').toLowerCase();
-  if (repo.split('/')[0].toLowerCase() !== owner) return { ok: false, message: 'Chỉ review PR của các repo ' + owner + '.' };
+  if (!repoAllowed_(repo)) return { ok: false, message: 'Chỉ review PR của các repo: ' + allowedList_().join(', ') };
   let pr;
   try {
     pr = gh_('/repos/' + repo + '/pulls/' + m[2]);
@@ -147,7 +149,7 @@ th{color:#59636e;font-weight:600}a{color:#0969da;text-decoration:none}a:hover{te
 .muted{color:#59636e;font-size:13px}.err2{color:#cf222e}
 </style></head><body><main>
 <h1>Review PR → Testcase</h1>
-<p class="sub">Dán link Pull Request của repo bamboosg. Agent phân tích diff, tìm chức năng bị ảnh hưởng và ghi testcase vào Google Sheet.</p>
+<p class="sub">Dán link Pull Request của repo bamboosg hoặc ebisol/boleto-*. Agent chỉ đọc PR và source (không sửa gì trên GitHub), phân tích diff, tìm chức năng bị ảnh hưởng và ghi testcase vào Google Sheet.</p>
 <div class="card">
 <input id="pr" type="text" placeholder="https://github.com/bamboosg/webapp/pull/12" autofocus>
 <div class="row"><button id="go">Review</button><label><input id="again" type="checkbox"> Review lại (kể cả khi đã review)</label></div>
@@ -526,8 +528,27 @@ function runTool_(job, change, use) {
 
 // ---------- GitHub ----------
 
+function allowedList_() {
+  return cfg_('ALLOWED_REPOS', 'bamboosg/*,ebisol/boleto-*').split(',').map((x) => x.trim().toLowerCase()).filter(String);
+}
+
+function repoAllowed_(repo) {
+  const r = repo.toLowerCase();
+  return allowedList_().some((pat) => new RegExp('^' + pat.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[\\w.-]*') + '$').test(r));
+}
+
+/** Token theo chủ sở hữu repo: GITHUB_TOKEN_<OWNER> nếu có, không thì GITHUB_TOKEN. */
+function tokenFor_(path) {
+  const m = path.match(/^\/repos\/([\w.-]+)\//) || decodeURIComponent(path).match(/repo:([\w.-]+)\//);
+  if (m) {
+    const own = cfg_('GITHUB_TOKEN_' + m[1].toUpperCase().replace(/[^A-Z0-9]/g, '_'), '');
+    if (own) return own;
+  }
+  return cfg_('GITHUB_TOKEN', '');
+}
+
 function gh_(path) {
-  const token = cfg_('GITHUB_TOKEN', '');
+  const token = tokenFor_(path);
   const headers = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
   if (token) headers.Authorization = 'Bearer ' + token;
   const res = UrlFetchApp.fetch('https://api.github.com' + path, { headers: headers, muteHttpExceptions: true });
