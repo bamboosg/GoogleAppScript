@@ -70,9 +70,108 @@ function doPost(e) {
   return json_({ ok: true, queued: true });
 }
 
-function doGet() {
-  return json_({ ok: true, service: 'review-testcase', queue: JSON.parse(PROPS.getProperty('QUEUE') || '[]').length });
+function doGet(e) {
+  if (e && e.parameter && e.parameter.format === 'json') {
+    return json_({ ok: true, service: 'review-testcase', queue: JSON.parse(PROPS.getProperty('QUEUE') || '[]').length });
+  }
+  return HtmlService.createHtmlOutput(PAGE_HTML)
+    .setTitle('Review PR → Testcase')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
+
+// ---------- Trang nhập PR ----------
+
+/** Gọi từ trang web: nhận link PR (hoặc owner/repo#số), xếp hàng review. */
+function submitPr(input, again) {
+  const m = String(input || '').trim().match(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/i) || String(input || '').trim().match(/^([\w.-]+\/[\w.-]+)#(\d+)$/);
+  if (!m) return { ok: false, message: 'Hãy dán link PR dạng https://github.com/bamboosg/<repo>/pull/<số>' };
+  const repo = m[1];
+  const owner = cfg_('ALLOWED_OWNER', 'bamboosg').toLowerCase();
+  if (repo.split('/')[0].toLowerCase() !== owner) return { ok: false, message: 'Chỉ review PR của các repo ' + owner + '.' };
+  let pr;
+  try {
+    pr = gh_('/repos/' + repo + '/pulls/' + m[2]);
+  } catch (err) {
+    return { ok: false, message: 'Không tìm thấy PR này trên GitHub (hoặc token chưa có quyền với repo).' };
+  }
+  const job = { repo: pr.base.repo.full_name, pr: pr.number, before: '', after: pr.head.sha, ref: pr.head.ref, at: Date.now(), manual: true };
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    if (PROPS.getProperty(doneKey_(job))) {
+      if (!again) return { ok: true, done: true, message: 'Commit mới nhất của PR #' + pr.number + ' (' + pr.head.sha.slice(0, 7) + ') đã được review. Tick "Review lại" nếu muốn chạy lần nữa.' };
+      PROPS.deleteProperty(doneKey_(job));
+    }
+    const queue = JSON.parse(PROPS.getProperty('QUEUE') || '[]');
+    if (!queue.some((j) => doneKey_(j) === doneKey_(job))) {
+      queue.push(job);
+      PROPS.setProperty('QUEUE', JSON.stringify(queue.slice(-50)));
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  scheduleSoon_();
+  return { ok: true, message: 'Đã nhận PR #' + pr.number + ': ' + pr.title + '. Kết quả sẽ có trong 1–3 phút, danh sách bên dưới tự cập nhật.' };
+}
+
+/** Gọi từ trang web: hàng đợi + 15 lượt review gần nhất. */
+function pageStatus() {
+  const ss = spreadsheet_();
+  const sh = ss.getSheetByName(SUMMARY_SHEET);
+  const rows = [];
+  if (sh && sh.getLastRow() > 1) {
+    const n = Math.min(15, sh.getLastRow() - 1);
+    const vals = sh.getRange(2, 1, n, 12).getDisplayValues();
+    const rich = sh.getRange(2, 10, n, 1).getRichTextValues();
+    vals.forEach((v, i) => {
+      rows.push({ time: v[0], repo: v[1], commit: v[2], title: v[3], risk: v[5], issues: v[6], tests: v[7], tab: v[9], tabUrl: rich[i][0] ? rich[i][0].getLinkUrl() || '' : '', link: v[10], error: v[11] });
+    });
+  }
+  const queue = JSON.parse(PROPS.getProperty('QUEUE') || '[]').map((j) => j.repo + (j.pr ? ' #' + j.pr : '@' + j.after.slice(0, 7)));
+  return { sheet: ss.getUrl(), queue: queue, rows: rows };
+}
+
+const PAGE_HTML = `<!DOCTYPE html><html><head><base target="_top"><style>
+body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;background:#f6f7f9;color:#1f2328}
+main{max-width:860px;margin:0 auto;padding:24px 16px}
+h1{font-size:22px;margin:0 0 4px}p.sub{color:#59636e;margin:0 0 20px}
+.card{background:#fff;border:1px solid #d1d9e0;border-radius:10px;padding:16px;margin-bottom:16px}
+input[type=text]{width:100%;box-sizing:border-box;padding:10px 12px;font-size:15px;border:1px solid #d1d9e0;border-radius:8px}
+.row{display:flex;gap:12px;align-items:center;margin-top:10px;flex-wrap:wrap}
+button{background:#1f6feb;color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:15px;cursor:pointer}
+button:disabled{opacity:.6}label{color:#59636e;font-size:14px}
+#msg{margin-top:10px;font-size:14px}#msg.err{color:#cf222e}#msg.ok{color:#1a7f37}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:8px 6px;border-bottom:1px solid #eef0f2;vertical-align:top}
+th{color:#59636e;font-weight:600}a{color:#0969da;text-decoration:none}a:hover{text-decoration:underline}
+.risk{padding:2px 8px;border-radius:10px;font-size:12px;white-space:nowrap}.Cao{background:#ffebe9;color:#cf222e}.Trung{background:#fff8c5;color:#9a6700}.Thấp{background:#dafbe1;color:#1a7f37}
+.muted{color:#59636e;font-size:13px}.err2{color:#cf222e}
+</style></head><body><main>
+<h1>Review PR → Testcase</h1>
+<p class="sub">Dán link Pull Request của repo bamboosg. Agent phân tích diff, tìm chức năng bị ảnh hưởng và ghi testcase vào Google Sheet.</p>
+<div class="card">
+<input id="pr" type="text" placeholder="https://github.com/bamboosg/webapp/pull/12" autofocus>
+<div class="row"><button id="go">Review</button><label><input id="again" type="checkbox"> Review lại (kể cả khi đã review)</label></div>
+<div id="msg"></div>
+</div>
+<div class="card">
+<div class="row" style="margin:0 0 8px;justify-content:space-between"><b>Lượt review gần đây</b><a id="sheet" href="#">Mở Google Sheet ↗</a></div>
+<div id="queue" class="muted"></div>
+<table><thead><tr><th>Thời gian</th><th>PR / commit</th><th>Rủi ro</th><th>Vấn đề</th><th>Testcase</th><th>Chi tiết</th></tr></thead><tbody id="rows"><tr><td colspan="6" class="muted">Đang tải…</td></tr></tbody></table>
+</div></main>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function load(){google.script.run.withSuccessHandler(d=>{
+ $('sheet').href=d.sheet;
+ $('queue').textContent=d.queue.length?'Đang chờ / đang review: '+d.queue.join(', '):'';
+ $('rows').innerHTML=d.rows.length?d.rows.map(r=>'<tr><td>'+esc(r.time)+'</td><td><a href="'+esc(r.link)+'">'+esc(r.repo.replace('bamboosg/',''))+'</a><br>'+esc(r.title)+'</td><td>'+(r.error?'<span class="err2">Lỗi: '+esc(r.error)+'</span>':'<span class="risk '+esc((r.risk||'').split(' ')[0])+'">'+esc(r.risk)+'</span>')+'</td><td>'+esc(r.issues)+'</td><td>'+esc(r.tests)+'</td><td>'+(r.tabUrl?'<a href="'+esc(r.tabUrl)+'">'+esc(r.tab)+' ↗</a>':esc(r.tab))+'</td></tr>').join(''):'<tr><td colspan="6" class="muted">Chưa có lượt review nào.</td></tr>';
+}).pageStatus();}
+function go(){const v=$('pr').value.trim();if(!v)return;$('go').disabled=true;$('msg').className='';$('msg').textContent='Đang gửi…';
+ google.script.run.withSuccessHandler(r=>{$('go').disabled=false;$('msg').className=r.ok?'ok':'err';$('msg').textContent=r.message;if(r.ok&&!r.done){$('pr').value='';$('again').checked=false;load();}})
+ .withFailureHandler(e=>{$('go').disabled=false;$('msg').className='err';$('msg').textContent='Lỗi: '+e.message;}).submitPr(v,$('again').checked);}
+$('go').onclick=go;$('pr').addEventListener('keydown',e=>{if(e.key==='Enter')go();});
+load();setInterval(load,20000);
+</script></body></html>`;
 
 function json_(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
@@ -144,7 +243,7 @@ function reviewJob_(job) {
       PROPS.setProperty(key, 'skip-outdated'); // đã có commit mới hơn, lượt đó sẽ review
       return;
     }
-    if (pr.state !== 'open') {
+    if (pr.state !== 'open' && !job.manual) {
       PROPS.setProperty(key, 'skip-' + pr.state);
       return;
     }
