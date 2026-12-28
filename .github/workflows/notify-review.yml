@@ -22,5 +22,5 @@ jobs:
         run: |
           if [ -z "$REVIEW_WEBAPP_URL" ]; then echo "::warning::Chưa cấu hình REVIEW_WEBAPP_URL"; exit 0; fi
           BODY=$(jq -n --arg repo "$REPO" --arg before "$BEFORE" --arg after "$AFTER" --arg ref "$REF" '{repo:$repo,before:$before,after:$after,ref:$ref}')
-          curl -sS -L --max-time 60 -X POST -H 'Content-Type: application/json' -d "$BODY" "$REVIEW_WEBAPP_URL"
+          curl -sS -L --max-time 60 -H 'Content-Type: application/json' -d "$BODY" "$REVIEW_WEBAPP_URL"
           echo
