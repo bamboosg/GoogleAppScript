@@ -363,7 +363,8 @@ function reviewRequest_(job) {
   if (job.pr) {
     return 'Hãy review Pull Request #' + job.pr + ' của repo ' + job.repo + ' (https://github.com/' + job.repo + '/pull/' + job.pr + ')' +
       (job.after ? ', ở commit head ' + job.after : ', ở commit head mới nhất') + '. ' +
-      'Phân tích diff, tìm chức năng bị ảnh hưởng, rồi gọi save_review.';
+      'Phân tích diff, tìm chức năng bị ảnh hưởng, rồi gọi save_review. ' +
+      'Nếu không đọc được PR (ví dụ GitHub báo 404 / không có quyền), gọi save_review với skipped=true và skip_reason nêu rõ lỗi; không bịa nội dung.';
   }
   return 'Hãy review đợt push thẳng vào nhánh chính của repo ' + job.repo + ': ' +
     (job.before ? 'các commit từ ' + job.before + ' (không gồm) đến ' + job.after : 'commit ' + job.after) + '. ' +
@@ -484,6 +485,7 @@ function pollJob_(job) {
     if (review.head_sha && /^[0-9a-f]{40}$/i.test(review.head_sha)) job.after = job.after || review.head_sha;
     if (review.skipped) {
       if (job.after) PROPS.setProperty(doneKey_(job), 'skip: ' + (review.skip_reason || '').slice(0, 80));
+      logRow_(job, { title: review.title, author: review.author, head_sha: review.head_sha, url: review.url }, 'Bỏ qua: ' + (review.skip_reason || 'agent không review'));
     } else {
       const tab = writeReview_(job, review);
       logRow_(job, review, '', tab);
