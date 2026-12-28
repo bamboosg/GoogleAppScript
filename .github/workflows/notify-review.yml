@@ -1,0 +1,26 @@
+name: Notify review agent
+
+# Workflow dùng chung. Repo nào muốn được review khi merge vào nhánh chính thì thêm file
+# examples/review-on-merge.yml vào .github/workflows/ của repo đó.
+on:
+  workflow_call:
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      # Link web app Apps Script (Deploy → Web app). Không phải bí mật: script tự kiểm tra commit với GitHub.
+      REVIEW_WEBAPP_URL: ""
+    steps:
+      - name: Gửi commit cho agent review
+        env:
+          REPO: ${{ github.repository }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after || github.sha }}
+          REF: ${{ github.ref }}
+        run: |
+          if [ -z "$REVIEW_WEBAPP_URL" ]; then echo "::warning::Chưa cấu hình REVIEW_WEBAPP_URL"; exit 0; fi
+          BODY=$(jq -n --arg repo "$REPO" --arg before "$BEFORE" --arg after "$AFTER" --arg ref "$REF" '{repo:$repo,before:$before,after:$after,ref:$ref}')
+          curl -sS -L --max-time 60 -X POST -H 'Content-Type: application/json' -d "$BODY" "$REVIEW_WEBAPP_URL"
+          echo
